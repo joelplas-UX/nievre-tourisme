@@ -71,11 +71,21 @@ export default function EventsPage({ lang, tr }) {
   const eventSchemas = events.slice(0, 10).map(ev => {
     const startDate = ev.date?.toDate?.()?.toISOString?.() || ev.date || null;
     const endDate   = ev.endDate?.toDate?.()?.toISOString?.() || startDate;
+    // Teksten zijn {fr,en,nl}-maps; altijd een string meegeven (nooit het object zelf)
+    const pickText = (v) => {
+      if (typeof v === 'string') return v.trim();
+      if (v && typeof v === 'object') {
+        const t = v[lang] || v.fr || v.en || v.nl || '';
+        return typeof t === 'string' ? t.trim() : '';
+      }
+      return '';
+    };
+    const description = pickText(ev.description);
     return {
       '@context': 'https://schema.org',
       '@type': 'Event',
-      name: ev.title?.[lang] || ev.title?.fr || ev.title || '',
-      description: ev.description?.[lang] || ev.description?.fr || ev.description || '',
+      name: pickText(ev.title),
+      ...(description ? { description } : {}),
       startDate,
       endDate,
       eventStatus: 'https://schema.org/EventScheduled',
