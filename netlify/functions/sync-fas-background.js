@@ -64,6 +64,16 @@ function extractJsonLdEvents(html) {
   return events;
 }
 
+// ── HTML-entities (&rsquo; &#8230; …) decoderen ─────────────────
+const NAMED_ENTITIES = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " ", rsquo: "\u2019", lsquo: "\u2018", rdquo: "\u201d", ldquo: "\u201c", hellip: "\u2026", ndash: "\u2013", mdash: "\u2014", laquo: "\u00ab", raquo: "\u00bb" };
+function decodeEntities(str) {
+  if (!str) return str;
+  return str
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(parseInt(n, 10)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&([a-z]+);/gi, (m, name) => NAMED_ENTITIES[name.toLowerCase()] ?? m);
+}
+
 // ── HOOFDLETTERS → Title Case ─────────────────────────────────
 // FAS slaat addressLocality op in CAPS: "COSNE-COURS-SUR-LOIRE"
 const LC_WORDS = new Set(['de','du','des','le','la','les','sur','sous','en','et','ou','lès','les']);
@@ -132,7 +142,7 @@ function extractTime(isoStr) {
 export const handler = async (event) => {
   const token     = event?.headers?.['x-cron-token'] || event?.queryStringParameters?.token;
   const cronToken = process.env.CRON_SECRET_TOKEN;
-  if (cronToken && token !== cronToken && event?.headers?.['x-admin-trigger'] !== '1') {
+  if (cronToken && token !== cronToken && event?.headers?.['x-admin-trigger'] !== '1' && !event?.headers?.['x-netlify-event']) {
     return { statusCode: 401, body: 'Unauthorized' };
   }
 
@@ -227,8 +237,8 @@ export const handler = async (event) => {
           }
 
           await docRef.set({
-            title:       { fr: ev.name || '', en: null, nl: null },
-            description: { fr: ev.description || null, en: null, nl: null },
+            title:       { fr: decodeEntities(ev.name) || '', en: null, nl: null },
+            description: { fr: decodeEntities(ev.description) || null, en: null, nl: null },
             city,
             location:    locName || null,
             address,

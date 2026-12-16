@@ -199,7 +199,7 @@ const FR_MONTHS = {
   juillet:7,août:8,septembre:9,octobre:10,novembre:11,décembre:12,
 };
 function parseDate(dateStr) {
-  if (!dateStr) return null;
+  if (!dateStr || typeof dateStr !== 'string') return null;
   // ISO formaat: YYYY-MM-DD (zoals Claude teruggeeft)
   if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr.trim())) {
     const d = new Date(dateStr.trim());
@@ -220,7 +220,7 @@ export const handler = async (event) => {
   // Token-beveiliging
   const token = event?.headers?.['x-cron-token'] || event?.queryStringParameters?.token;
   const cronToken = process.env.CRON_SECRET_TOKEN;
-  if (cronToken && token !== cronToken && event?.headers?.['x-admin-trigger'] !== '1') {
+  if (cronToken && token !== cronToken && event?.headers?.['x-admin-trigger'] !== '1' && !event?.headers?.['x-netlify-event']) {
     return { statusCode: 401, body: 'Unauthorized' };
   }
 
@@ -274,7 +274,9 @@ export const handler = async (event) => {
           if (existing.exists) continue;
 
           // Datum verwerken
-          const dateObj = parseDate(ev.date || ev.dateText);
+          // Claude geeft soms "null" (string) of een ongeldige datum terug:
+          // val dan terug op de leesbare dateText ("Dimanche 5 avril").
+          const dateObj = parseDate(ev.date) || parseDate(ev.dateText);
           const dateTs  = dateObj ? Timestamp.fromDate(dateObj) : null;
 
           // Skip events in het verleden (> 7 dagen geleden)
