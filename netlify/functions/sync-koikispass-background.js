@@ -3,7 +3,7 @@
  * Scrapt de evenementenagenda op koikispass.com/lagenda/
  *
  * Verbeterde strategie (v2):
- *  1. Haal listing pages op — detecteer max. paginanummer dynamisch
+ *  1. Haal /lagenda/ en alle categoriepagina's op (geen ?page=N: robots.txt)
  *  2. Parse per event-card op de listing: ID, URL, commune-code, titel,
  *     stad, datum, afbeelding, categorie, korte beschrijving
  *  3. Filter op commune-58xxx (Nièvre) — betrouwbaarder dan postcode in detail
@@ -35,7 +35,7 @@ const anthropic = new Anthropic({
 
 const BASE        = 'https://www.koikispass.com';
 const LISTING_URL = `${BASE}/lagenda/`;
-const MAX_PAGES   = 25;   // site heeft ~18 pagina's, ruim genoeg
+const MAX_CATEGORIES = 40; // site heeft ~28 categorieën
 const MAX_EVENTS  = 100;  // max nieuwe events per run
 
 const FETCH_HEADERS = {
@@ -92,17 +92,6 @@ function mapCategory(slug) {
       s.includes('theatre') || s.includes('cinema') ||
       s.includes('patrimoine') || s.includes('danse'))   return 'cultuur';
   return 'overig';
-}
-
-// ── Detecteer het laatste paginanummer ────────────────────────
-function detectMaxPage(html) {
-  // Zoek de "laatste pagina"-link: ...page=18">>&gt;&gt;</a>
-  const lastMatch = html.match(/[?&]page=(\d+)[^"]*"[^>]*>(?:&gt;&gt;|>>|››|Dernière)/i);
-  if (lastMatch) return parseInt(lastMatch[1]);
-
-  // Fallback: hoogste paginanummer in pagination-blok
-  const pageNums = [...html.matchAll(/[?&]page=(\d+)/gi)].map(m => parseInt(m[1]));
-  return pageNums.length ? Math.max(...pageNums) : 5;
 }
 
 // ── Parse event-cards van een listing-pagina ──────────────────
@@ -285,42 +274,45 @@ export const handler = async (event) => {
     log.push(`${processed.size} events al verwerkt`);
 
     // ── Stap 2: Listing pages scrapen ─────────────────────────
-    let maxPage = MAX_PAGES;
+    // robots.txt van koikispass verbiedt URL's met een query (Disallow: /*?),
+    // dus geen ?page=N-paginering. In plaats daarvan: /lagenda/ plus de
+    // categoriepagina's (/lagenda/categorie/<slug>/), die samen alle events dekken.
     const allListingEvents = [];
+    const seenIds = new Set();
+    const addEvents = (html) => {
+      const pageEvents = parseListingPage(html);
+      for (const ev of pageEvents) {
+        if (seenIds.has(ev.id)) continue;
+        seenIds.add(ev.id);
+        if (!processed.has(ev.id)) allListingEvents.push(ev);
+      }
+      return pageEvents.length;
+    };
 
-    for (let page = 1; page <= maxPage; page++) {
-      const url = `${LISTING_URL}?period=toutes_les_dates&page=${page}`;
+    let categoryUrls = [];
+    try {
+      const res = await fetch(LISTING_URL, { headers: FETCH_HEADERS });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const html = await res.text();
+      log.push(`Agenda: ${addEvents(html)} cards`);
+      categoryUrls = [...new Set(
+        [...html.matchAll(/https:\/\/www\.koikispass\.com\/lagenda\/categorie\/[a-z0-9-]+\//g)].map(m => m[0])
+      )].slice(0, MAX_CATEGORIES);
+    } catch (err) {
+      log.push(`Agenda fout: ${err.message}`);
+    }
+
+    for (const url of categoryUrls) {
       try {
         const res = await fetch(url, { headers: FETCH_HEADERS });
-        if (!res.ok) { log.push(`Listing p${page}: HTTP ${res.status}`); break; }
-        const html = await res.text();
-
-        // Detecteer max paginanummer op de eerste pagina
-        if (page === 1) {
-          maxPage = Math.min(detectMaxPage(html), MAX_PAGES);
-          log.push(`Totaal ${maxPage} listing-pagina's gedetecteerd`);
-        }
-
-        const pageEvents = parseListingPage(html);
-        log.push(`Pagina ${page}: ${pageEvents.length} cards gevonden`);
-
-        // Voeg toe, sla al-verwerkte over
-        for (const ev of pageEvents) {
-          if (!processed.has(ev.id)) {
-            allListingEvents.push(ev);
-          }
-        }
-
-        // Geen nieuwe events meer op deze pagina → stop pagineren
-        if (pageEvents.length === 0) break;
-
+        if (!res.ok) { log.push(`${url}: HTTP ${res.status}`); continue; }
+        addEvents(await res.text());
       } catch (err) {
-        log.push(`Listing p${page} fout: ${err.message}`);
-        break;
+        log.push(`${url} fout: ${err.message}`);
       }
-
-      await new Promise(r => setTimeout(r, 400));
+      await new Promise(r => setTimeout(r, 600));
     }
+    log.push(`${categoryUrls.length} categoriepagina's, ${seenIds.size} unieke events`);
 
     log.push(`${allListingEvents.length} nieuwe (nog niet verwerkte) events gevonden`);
 
