@@ -44,9 +44,14 @@
 [functions."sync-koikispass-background"]
   schedule = "30 6 * * 4"
 
-# Le JDC "que faire" sync — dagelijks 07:30 UTC
-[functions."sync-lejdc-background"]
-  schedule = "30 7 * * *"
+# Le JDC "que faire" sync — UITGESCHAKELD (dec 2026): lejdc.fr blokkeert
+# geautomatiseerde verzoeken via Cloudflare (403). Vervangen door OpenAgenda.
+# [functions."sync-lejdc-background"]
+#   schedule = "30 7 * * *"
+
+# OpenAgenda — vaste lijst Nièvre-agenda's, elke donderdag 06:50 UTC
+[functions."sync-openagenda-background"]
+  schedule = "50 6 * * 4"
 
 # Bourgondië Toerist agenda (NL) — elke donderdag 06:20 UTC, alleen Nièvre/Morvan
 [functions."sync-bourgondie-background"]
