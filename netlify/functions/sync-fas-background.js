@@ -88,6 +88,24 @@ function titleCase(str) {
     });
 }
 
+// ── Locatietekst voor de kaart ────────────────────────────────
+// FAS vult location.name vaak met de titel van het event zelf; dan tonen we
+// alleen de plaats. Een echte zaal-/plaatsnaam krijgt de gemeente erachter.
+function normText(str) {
+  return (str || '').toLowerCase()
+    .normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ').trim();
+}
+function buildLocation(rawName, eventName, city) {
+  let name = decodeEntities(rawName || '').trim();
+  if (!name) return city;
+  const n = normText(name), t = normText(decodeEntities(eventName));
+  if (n === t || (t && (n.includes(t) || t.includes(n)))) return city;
+  if (name === name.toUpperCase()) name = titleCase(name); // ALLEEN HOOFDLETTERS
+  if (city && !normText(name).includes(normText(city))) return `${name}, ${city}`;
+  return name;
+}
+
 // ── Maak stabiele Firestore ID ────────────────────────────────
 function makeEventId(siteKey, ev) {
   const raw = `${siteKey}_${ev.name || ''}_${ev.startDate || ''}`;
@@ -192,7 +210,7 @@ export const handler = async (event) => {
           const postcode = ev.location?.address?.postalCode;
           const rawCity  = ev.location?.address?.addressLocality || null;
           const city     = rawCity ? titleCase(rawCity) : null;
-          const locName  = ev.location?.name ? titleCase(ev.location.name) : city;
+          const locName  = buildLocation(ev.location?.name, ev.name, city);
           const address  = ev.location?.address?.streetAddress
             ? titleCase(ev.location.address.streetAddress) : null;
 
@@ -203,6 +221,8 @@ export const handler = async (event) => {
             const updates = {};
             if (!existing.city && city) {
               updates.city = city; updates.location = locName; updates.address = address;
+            } else if (!existing.manuallyEdited && locName && existing.location !== locName) {
+              updates.location = locName; // oudere runs zetten de eventtitel als locatie
             }
             if (!existing.imageUrl && city) {
               const wikiPhoto = await getVillagePhoto(city);
