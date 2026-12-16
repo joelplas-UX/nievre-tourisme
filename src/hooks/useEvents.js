@@ -25,6 +25,69 @@ function normalizeType(type) {
   return TYPE_MAP[t] || 'overig';
 }
 
+// ── Dubbele events uit verschillende bronnen samenvoegen ──────────────────
+// Bv. dezelfde expositie via FAS, Koikispass en OpenAgenda, met net andere
+// titels en datums. Zelfde plaats + overlappende periode + grotendeels
+// dezelfde titelwoorden = één event; we houden de rijkste versie.
+const GENERIC_WORDS = new Set([
+  'exposition', 'expo', 'concert', 'spectacle', 'theatre', 'avec', 'dans',
+  'pour', 'les', 'des', 'une', 'sur', 'aux', 'marche', 'noel', 'fete',
+  'partie', '1ere', 'premiere',
+]);
+const DAY_MS = 86400000;
+
+function norm(str) {
+  return (str || '').toLowerCase()
+    .normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+function titleWords(e) {
+  const place = new Set(norm(e.city || e.location).split(' '));
+  return new Set(norm(e.title?.fr).split(' ')
+    .filter(w => w.length > 3 && !GENERIC_WORDS.has(w) && !place.has(w)));
+}
+
+function eventRange(e) {
+  const start = e.date?.toDate?.()?.getTime();
+  if (start == null) return null;
+  const end = e.endDate?.toDate?.()?.getTime() ?? start;
+  return [start, Math.max(start, end)];
+}
+
+function richness(e) {
+  return (e.imageUrl ? 2 : 0) + (e.title?.nl || e.title?.en ? 1 : 0)
+    + Math.min((e.description?.fr || '').length, 400) / 400;
+}
+
+function isSameEvent(a, b) {
+  if (norm(a.city || a.location) !== norm(b.city || b.location)) return false;
+  const ra = a._range, rb = b._range;
+  if (!ra || !rb) return false;
+  const wa = a._words, wb = b._words;
+  const smaller = Math.min(wa.size, wb.size);
+  if (smaller < 2) return false;
+  let common = 0;
+  for (const w of wa) if (wb.has(w)) common++;
+  const similarity = common / smaller;
+  // Bijna identieke titel (bv. een expositie die bronnen met andere
+  // start-/einddatums melden): ruime datumspeling. Anders moeten de
+  // periodes overlappen (1 dag speling voor tijdzone-verschillen).
+  const slack = similarity >= 0.9 && smaller >= 3 ? 60 * DAY_MS : DAY_MS;
+  if (ra[0] > rb[1] + slack || rb[0] > ra[1] + slack) return false;
+  return similarity >= 0.7;
+}
+
+function dedupeAcrossSources(list) {
+  const items = list.map(e => ({ ...e, _range: eventRange(e), _words: titleWords(e) }));
+  items.sort((a, b) => richness(b) - richness(a)); // rijkste eerst behouden
+  const kept = [];
+  for (const e of items) {
+    if (!kept.some(k => isSameEvent(k, e))) kept.push(e);
+  }
+  return kept.map(({ _range, _words, ...e }) => e); // eslint-disable-line no-unused-vars
+}
+
 export function useEvents(typeFilter = 'all') {
   const [events, setEvents] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -61,6 +124,7 @@ export function useEvents(typeFilter = 'all') {
             const added = e.createdAt?.toDate?.() || e.updatedAt?.toDate?.();
             return added ? added >= undatedCutoff : false;
           });
+        data = dedupeAcrossSources(data);
         if (typeFilter !== 'all') {
           data = data.filter(e => e.type === typeFilter);
         }
