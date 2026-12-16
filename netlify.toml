@@ -79,3 +79,7 @@
 # Social media poster — elke dag 08:00 UTC (1 post naar Facebook & Instagram)
 [functions."post-social-background"]
   schedule = "0 8 * * *"
+
+# Weekrapport (imports per bron + alarmen) — donderdag 08:30 UTC, na alle syncs
+[functions."weekly-report-background"]
+  schedule = "30 8 * * 4"
